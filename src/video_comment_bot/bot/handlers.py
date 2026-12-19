@@ -1,19 +1,29 @@
 """Обработчики сообщений Telegram-бота."""
 
-from aiogram import Router
+from pathlib import Path
+from uuid import uuid4
+
+from aiogram import Bot, F, Router
+from aiogram.exceptions import TelegramAPIError
 from aiogram.filters import Command, CommandStart
+from aiogram.fsm.context import FSMContext
 from aiogram.types import Message
+
+from video_comment_bot.bot.states import VideoStates
+from video_comment_bot.bot.storage import remove_video
 
 router = Router()
 
 
 @router.message(CommandStart())
-async def start_handler(message: Message) -> None:
+async def start_handler(message: Message, state: FSMContext) -> None:
     """Обрабатывает команду /start."""
+    await remove_video(state)
+    await state.set_state(VideoStates.waiting_for_video)
+
     await message.answer(
         "Привет! Я бот для генерации комментариев к видео.\n\n"
-        "Для начала отправь мне видео.\n"
-        "Для просмотра инструкции используй /help."
+        "Для начала отправь мне видео."
     )
 
 
@@ -30,6 +40,53 @@ async def help_handler(message: Message) -> None:
 
 
 @router.message(Command("cancel"))
-async def cancel_handler(message: Message) -> None:
-    """Обрабатывает команду отмены операции."""
-    await message.answer("Сейчас нет активной операции.")
+async def cancel_handler(message: Message, state: FSMContext) -> None:
+    """Отменяет текущую операцию пользователя."""
+    await remove_video(state)
+    await state.set_state(VideoStates.waiting_for_video)
+
+    await message.answer("Операция отменена. Можешь отправить новое видео.")
+
+
+@router.message(F.video)
+async def video_handler(
+    message: Message,
+    bot: Bot,
+    state: FSMContext,
+    video_directory: Path,
+) -> None:
+    """Скачивает видео пользователя и запрашивает тайминг."""
+    video = message.video
+
+    if video is None:
+        return
+
+    video_path = video_directory / f"{uuid4().hex}.mp4"
+
+    await message.answer("Скачиваю видео...")
+
+    try:
+        await bot.download(video, destination=video_path)
+    except (TelegramAPIError, OSError):
+        video_path.unlink(missing_ok=True)
+        await message.answer(
+            "Не удалось скачать видео. Попробуй отправить его повторно."
+        )
+        return
+
+    await remove_video(state)
+
+    await state.update_data(
+        video_path=str(video_path),
+        duration=video.duration,
+    )
+
+    await state.set_state(VideoStates.waiting_for_timestamp)
+
+    minutes, seconds = divmod(int(video.duration), 60)
+
+    await message.answer(
+        f"Видео успешно загружено!\n"
+        f"Продолжительность: {minutes:02d}:{seconds:02d}\n\n"
+        "Укажи тайминг в формате ММ:СС."
+    )

@@ -1,8 +1,11 @@
 """Точка входа в приложение."""
 
 import asyncio
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from aiogram import Bot, Dispatcher
+from aiogram.fsm.storage.memory import SimpleEventIsolation
 
 from video_comment_bot.bot.commands import set_commands
 from video_comment_bot.bot.handlers import router
@@ -17,7 +20,7 @@ async def main() -> None:
         raise SystemExit(str(error)) from error
 
     bot = Bot(token=token)
-    dispatcher = Dispatcher()
+    dispatcher = Dispatcher(events_isolation=SimpleEventIsolation())
 
     dispatcher.include_router(router)
 
@@ -25,7 +28,13 @@ async def main() -> None:
 
     print("Telegram-бот запущен")
 
-    await dispatcher.start_polling(bot)
+    Path("temp").mkdir(exist_ok=True)
+
+    with TemporaryDirectory(dir="temp") as directory:
+        await dispatcher.start_polling(
+            bot,
+            video_directory=Path(directory),
+        )
 
 
 if __name__ == "__main__":
