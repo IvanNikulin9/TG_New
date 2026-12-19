@@ -11,6 +11,7 @@ from aiogram.types import Message
 
 from video_comment_bot.bot.states import VideoStates
 from video_comment_bot.bot.storage import remove_video
+from video_comment_bot.services.generation_stub import generate_comments
 from video_comment_bot.utils.timestamp import (
     parse_timestamp,
     validate_timestamp,
@@ -124,4 +125,30 @@ async def timestamp_handler(
 
     await state.update_data(timestamp=timestamp)
 
-    await message.answer(f"Тайминг принят: {text.strip()}\nВ секундах: {timestamp}")
+    video_path = data.get("video_path")
+
+    if not isinstance(video_path, str):
+        await message.answer("Видеофайл не найден. Отправь видео повторно.")
+        await state.set_state(VideoStates.waiting_for_video)
+        return
+
+    await message.answer("Генерирую комментарии...")
+
+    try:
+        comments = await generate_comments(
+            Path(video_path),
+            timestamp,
+        )
+    except (OSError, ValueError):
+        await message.answer("Не удалось сгенерировать комментарии.")
+        return
+
+    formatted_comments = "\n".join(
+        f"{index}. {comment}" for index, comment in enumerate(comments, start=1)
+    )
+
+    await message.answer(
+        f"Тестовые комментарии к моменту {text.strip()}:\n\n"
+        f"{formatted_comments}\n\n"
+        "Можешь указать другой тайминг."
+    )
