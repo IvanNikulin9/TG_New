@@ -7,8 +7,9 @@ from aiogram import Bot, F, Router
 from aiogram.exceptions import TelegramAPIError
 from aiogram.filters import Command, CommandStart
 from aiogram.fsm.context import FSMContext
-from aiogram.types import Message
+from aiogram.types import CallbackQuery, Message
 
+from video_comment_bot.bot.keyboards import comments_keyboard
 from video_comment_bot.bot.states import VideoStates
 from video_comment_bot.bot.storage import remove_video
 from video_comment_bot.services.generation_stub import generate_comments
@@ -110,8 +111,9 @@ async def timestamp_handler(
 
     data = await state.get_data()
     duration = data.get("duration")
+    video_path = data.get("video_path")
 
-    if not isinstance(duration, (int, float)):
+    if not isinstance(duration, (int, float)) or not isinstance(video_path, str):
         await message.answer("Сначала отправь видео.")
         await state.set_state(VideoStates.waiting_for_video)
         return
@@ -123,22 +125,71 @@ async def timestamp_handler(
         await message.answer(f"{error}\nПопробуй указать тайминг повторно.")
         return
 
-    await state.update_data(timestamp=timestamp)
+    await send_comments(
+        message,
+        state,
+        Path(video_path),
+        timestamp,
+    )
 
-    video_path = data.get("video_path")
 
-    if not isinstance(video_path, str):
-        await message.answer("Видеофайл не найден. Отправь видео повторно.")
-        await state.set_state(VideoStates.waiting_for_video)
+@router.callback_query(F.data.in_({"regenerate", "new_timestamp", "new_video"}))
+async def comments_callback(
+    callback: CallbackQuery,
+    state: FSMContext,
+) -> None:
+    """Обрабатывает кнопки под сгенерированными комментариями."""
+    message = callback.message
+
+    if not isinstance(message, Message):
+        await callback.answer("Сообщение недоступно.")
         return
 
+    data = await state.get_data()
+
+    if message.message_id != data.get("result_message_id"):
+        await callback.answer("Эти кнопки больше неактуальны.")
+        return
+
+    await callback.answer()
+
+    if callback.data == "regenerate":
+        video_path = data.get("video_path")
+        timestamp = data.get("timestamp")
+
+        if isinstance(video_path, str) and isinstance(timestamp, int):
+            await send_comments(
+                message,
+                state,
+                Path(video_path),
+                timestamp,
+            )
+
+    elif callback.data == "new_timestamp":
+        await state.update_data(
+            timestamp=None,
+            result_message_id=None,
+        )
+        await state.set_state(VideoStates.waiting_for_timestamp)
+        await message.answer("Укажи новый тайминг.")
+
+    elif callback.data == "new_video":
+        await remove_video(state)
+        await state.set_state(VideoStates.waiting_for_video)
+        await message.answer("Отправь новое видео.")
+
+
+async def send_comments(
+    message: Message,
+    state: FSMContext,
+    video_path: Path,
+    timestamp: int,
+) -> None:
+    """Генерирует и отправляет комментарии с клавиатурой."""
     await message.answer("Генерирую комментарии...")
 
     try:
-        comments = await generate_comments(
-            Path(video_path),
-            timestamp,
-        )
+        comments = await generate_comments(video_path, timestamp)
     except (OSError, ValueError):
         await message.answer("Не удалось сгенерировать комментарии.")
         return
@@ -147,8 +198,21 @@ async def timestamp_handler(
         f"{index}. {comment}" for index, comment in enumerate(comments, start=1)
     )
 
-    await message.answer(
-        f"Тестовые комментарии к моменту {text.strip()}:\n\n"
-        f"{formatted_comments}\n\n"
-        "Можешь указать другой тайминг."
+    hours, remainder = divmod(timestamp, 3600)
+    minutes, seconds = divmod(remainder, 60)
+
+    timing = (
+        f"{hours:02d}:{minutes:02d}:{seconds:02d}"
+        if hours
+        else f"{minutes:02d}:{seconds:02d}"
+    )
+
+    result_message = await message.answer(
+        f"Тестовые комментарии к моменту {timing}:\n\n{formatted_comments}",
+        reply_markup=comments_keyboard(),
+    )
+
+    await state.update_data(
+        timestamp=timestamp,
+        result_message_id=result_message.message_id,
     )
