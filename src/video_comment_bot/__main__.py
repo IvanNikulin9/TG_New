@@ -4,6 +4,7 @@ import asyncio
 
 from aiogram import Bot, Dispatcher
 
+from video_comment_bot.bot.commands import set_commands
 from video_comment_bot.bot.handlers import router
 from video_comment_bot.config import get_bot_token
 
@@ -19,6 +20,8 @@ async def main() -> None:
     dispatcher = Dispatcher()
 
     dispatcher.include_router(router)
+
+    await set_commands(bot)
 
     print("Telegram-бот запущен")
 
