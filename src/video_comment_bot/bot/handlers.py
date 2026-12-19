@@ -11,6 +11,10 @@ from aiogram.types import Message
 
 from video_comment_bot.bot.states import VideoStates
 from video_comment_bot.bot.storage import remove_video
+from video_comment_bot.utils.timestamp import (
+    parse_timestamp,
+    validate_timestamp,
+)
 
 router = Router()
 
@@ -90,3 +94,34 @@ async def video_handler(
         f"Продолжительность: {minutes:02d}:{seconds:02d}\n\n"
         "Укажи тайминг в формате ММ:СС."
     )
+
+
+@router.message(VideoStates.waiting_for_timestamp, F.text)
+async def timestamp_handler(
+    message: Message,
+    state: FSMContext,
+) -> None:
+    """Обрабатывает введённый пользователем тайминг."""
+    text = message.text
+
+    if text is None:
+        return
+
+    data = await state.get_data()
+    duration = data.get("duration")
+
+    if not isinstance(duration, (int, float)):
+        await message.answer("Сначала отправь видео.")
+        await state.set_state(VideoStates.waiting_for_video)
+        return
+
+    try:
+        timestamp = parse_timestamp(text)
+        validate_timestamp(timestamp, duration)
+    except ValueError as error:
+        await message.answer(f"{error}\nПопробуй указать тайминг повторно.")
+        return
+
+    await state.update_data(timestamp=timestamp)
+
+    await message.answer(f"Тайминг принят: {text.strip()}\nВ секундах: {timestamp}")
